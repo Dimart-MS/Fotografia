@@ -488,7 +488,7 @@ export default function VentasView() {
                                 <TableBody>
                                     {filtradas.map((venta) => (
                                         <TableRow
-                                            key={venta.id_venta}
+                                            key={venta.id_venta} data-testid={`venta-${venta.id_venta}`}
                                             hover
                                             sx={{
                                                 '&:last-child td': {

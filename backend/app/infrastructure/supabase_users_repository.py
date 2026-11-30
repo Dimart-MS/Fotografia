@@ -6,19 +6,38 @@ Utiliza las tablas existentes:
 - public.clientes
 """
 
-from sqlalchemy import select, func
+import hmac
+
+from sqlalchemy import select, func, update
 from sqlalchemy.engine import Engine
+from fastapi import HTTPException
+
+from app.core.security import (
+    hash_password,
+    verify_password,
+    obtener_version_sesion,
+)
 
 
 class SupabaseUserRepository:
 
-    def __init__(self, engine: Engine, users_table, clients_table):
+    def __init__(
+        self,
+        engine: Engine,
+        users_table,
+        clients_table,
+    ):
         self.engine = engine
         self.users = users_table
         self.clients = clients_table
 
+    # ==================================================
+    # ADAPTAR INFORMACIÓN DEL USUARIO
+    # ==================================================
+
     @staticmethod
     def _adapt_user(row):
+
         if row is None:
             return None
 
@@ -31,9 +50,15 @@ class SupabaseUserRepository:
             "is_active": row["activo"],
             "registro_pendiente": row["registro_pendiente"],
             "must_change_password": row["debe_cambiar_contrasena"],
+            "actualizado_en": row["actualizado_en"],
         }
 
+    # ==================================================
+    # BUSCAR USUARIO POR CORREO
+    # ==================================================
+
     def get_by_email(self, email: str):
+
         email = email.strip().lower()
 
         query = select(self.users).where(
@@ -41,21 +66,41 @@ class SupabaseUserRepository:
         )
 
         with self.engine.connect() as connection:
-            row = connection.execute(query).mappings().first()
+
+            row = connection.execute(
+                query
+            ).mappings().first()
 
         return self._adapt_user(row)
 
+    # ==================================================
+    # BUSCAR USUARIO POR ID
+    # ==================================================
+
     def get_by_id(self, user_id: int):
+
         query = select(self.users).where(
             self.users.c.id_usuario == user_id
         )
 
         with self.engine.connect() as connection:
-            row = connection.execute(query).mappings().first()
+
+            row = connection.execute(
+                query
+            ).mappings().first()
 
         return self._adapt_user(row)
 
-    def register_client(self, body, password_hash: str):
+    # ==================================================
+    # REGISTRAR CLIENTE Y CUENTA DE ACCESO
+    # ==================================================
+
+    def register_client(
+        self,
+        body,
+        password_hash: str,
+    ):
+
         email = body.email.strip().lower()
 
         with self.engine.begin() as connection:
@@ -68,7 +113,9 @@ class SupabaseUserRepository:
                     correo=email,
                     domicilio=body.address,
                 )
-                .returning(self.clients.c.id_cliente)
+                .returning(
+                    self.clients.c.id_cliente
+                )
             )
 
             client_id = client_result.scalar_one()
@@ -82,8 +129,11 @@ class SupabaseUserRepository:
                     rol="Cliente",
                     activo=True,
                     registro_pendiente=False,
+                    debe_cambiar_contrasena=False,
                 )
-                .returning(self.users.c.id_usuario)
+                .returning(
+                    self.users.c.id_usuario
+                )
             )
 
             user_id = user_result.scalar_one()
@@ -94,42 +144,94 @@ class SupabaseUserRepository:
                 "email": email,
                 "role": "Cliente",
                 "is_active": True,
+                "must_change_password": False,
             }
 
-    def change_password(self, user_id: int, current_password: str, new_password: str):
-        from sqlalchemy import update
-        from app.core.security import hash_password, verify_password
-        from fastapi import HTTPException
+    # ==================================================
+    # CAMBIAR CONTRASEÑA
+    # ==================================================
+
+    def change_password(
+        self,
+        user_id: int,
+        current_password: str,
+        new_password: str,
+        expected_version: str,
+    ):
 
         with self.engine.begin() as conexion:
+
             usuario = conexion.execute(
                 select(self.users)
-                .where(self.users.c.id_usuario == user_id)
+                .where(
+                    self.users.c.id_usuario == user_id
+                )
                 .with_for_update()
             ).mappings().first()
 
-            if usuario is None or not usuario["activo"]:
-                raise HTTPException(404, "Usuario no encontrado o inactivo")
+            if (
+                usuario is None
+                or not usuario["activo"]
+                or usuario["registro_pendiente"]
+            ):
+                raise HTTPException(
+                    401,
+                    "Usuario inactivo o inexistente",
+                )
+
+            usuario_actual = self._adapt_user(
+                usuario
+            )
+
+            if not hmac.compare_digest(
+                expected_version,
+                obtener_version_sesion(
+                    usuario_actual
+                ),
+            ):
+                raise HTTPException(
+                    401,
+                    "La sesión ya no es válida",
+                )
+
+            if not usuario["contrasena_hash"]:
+                raise HTTPException(
+                    400,
+                    "La cuenta no tiene una contraseña válida",
+                )
 
             if not verify_password(
                 current_password,
                 usuario["contrasena_hash"],
             ):
-                raise HTTPException(400, "La contraseña actual es incorrecta")
+                raise HTTPException(
+                    400,
+                    "La contraseña actual es incorrecta",
+                )
 
-            if verify_password(new_password, usuario["contrasena_hash"]):
+            if verify_password(
+                new_password,
+                usuario["contrasena_hash"],
+            ):
                 raise HTTPException(
                     400,
                     "La nueva contraseña debe ser diferente de la anterior",
                 )
 
-            conexion.execute(
+            usuario_actualizado = conexion.execute(
                 update(self.users)
-                .where(self.users.c.id_usuario == user_id)
+                .where(
+                    self.users.c.id_usuario == user_id
+                )
                 .values(
-                    contrasena_hash=hash_password(new_password),
+                    contrasena_hash=hash_password(
+                        new_password
+                    ),
                     debe_cambiar_contrasena=False,
                 )
-            )
+                .returning(self.users)
+            ).mappings().one()
 
-        return {"message": "Contraseña actualizada correctamente"}
+            return self._adapt_user(
+                usuario_actualizado
+            )

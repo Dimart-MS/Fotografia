@@ -10,3 +10,13 @@ __pycache__/
 /data/
 /documentacion/*.py
 *.pyc
+
+# Logs de auditoria
+/logs/
+
+# Credenciales de automatizacion
+.env.e2e
+
+# Resultados de pruebas automatizadas
+/test-results/
+/playwright-report/

@@ -13,7 +13,7 @@ import {
     IconButton
 } from '@mui/material';
 
-import { changePassword, getCurrentUser } from '../../api/authService';
+import { changePassword } from '../../api/authService';
 
 export default function CustomerChangePasswordView({
     token,
@@ -65,15 +65,18 @@ export default function CustomerChangePasswordView({
         setLoading(true);
 
         try {
-            await changePassword(
+            const response = await changePassword(
                 token,
                 form.currentPassword,
                 form.newPassword
             );
 
-            const updatedUser = await getCurrentUser(token);
-
-            if (updatedUser.must_change_password) {
+            if (
+                !response.access_token ||
+                !response.user ||
+                response.user.role !== 'Cliente' ||
+                response.user.must_change_password
+            ) {
                 throw new Error(
                     'No se pudo confirmar el cambio de contraseña.'
                 );
@@ -85,9 +88,16 @@ export default function CustomerChangePasswordView({
                 confirmPassword: ''
             });
 
-            onPasswordChanged(updatedUser);
+            onPasswordChanged({
+                token: response.access_token,
+                user: response.user
+            });
+
         } catch (err) {
-            setError(err.message || 'No se pudo actualizar la contraseña.');
+            setError(
+                err.message ||
+                'No se pudo actualizar la contraseña.'
+            );
         } finally {
             setLoading(false);
         }

@@ -716,7 +716,7 @@ export default function GaleriasView() {
 
                 {galeriasFiltradas.map((galeria) => (
                   <Box
-                    key={galeria.id}
+                    key={galeria.id} data-testid={`galeria-${galeria.id}`}
                     sx={{
                       display: 'grid',
                       gridTemplateColumns: 'minmax(190px, 2fr) minmax(110px, 1fr) minmax(105px, 1fr) minmax(240px, 1.6fr)',

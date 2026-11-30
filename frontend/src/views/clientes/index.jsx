@@ -27,7 +27,10 @@ import {
   TextField,
   ToggleButton,
   ToggleButtonGroup,
-  Typography
+  Typography,
+  Alert,
+  CircularProgress,
+  DialogActions,
 } from '@mui/material';
 
 import EmptyState from '../../ui-component/EmptyState';
@@ -40,16 +43,29 @@ import {
 
 import useStudio from '../../hooks/useStudio';
 
+import {
+  habilitarAccesoCliente,
+  restablecerContrasenaCliente
+} from '../../api/clientesService';
+
 // ==============================|| GESTIÓN DE CLIENTES ||============================== //
 
 export default function ClientesView() {
   const {
-    clients = [],
+    accessKey,
+    directoryClients = [],
+    directoryLoading,
+    directoryError,
+    saving,
     search,
     setSearch,
     openClientModal,
-    openBookingModal
+    openBookingModal,
+    handleUpdateClient,
+    handleDeactivateClient,
+    handleReactivateClient
   } = useStudio();
+  const clients = directoryClients;
 
   // Alternar entre tarjetas y tabla
   const [viewMode, setViewMode] = useState('cards');
@@ -57,10 +73,40 @@ export default function ClientesView() {
   // Cliente seleccionado para mostrar su perfil
   const [selectedClient, setSelectedClient] = useState(null);
 
+  const [clientStatus, setClientStatus] = useState('activos');
+  const [clientAction, setClientAction] = useState(null);
+  const [actionClient, setActionClient] = useState(null);
+  const [actionError, setActionError] = useState('');
+  const [accessAction, setAccessAction] = useState(null);
+  const [accessClient, setAccessClient] = useState(null);
+  const [accessSaving, setAccessSaving] = useState(false);
+  const [accessError, setAccessError] = useState('');
+  const [accessSuccess, setAccessSuccess] = useState('');
+  const [temporaryPassword, setTemporaryPassword] = useState('');
+
+  const [editForm, setEditForm] = useState({
+    name: '',
+    email: '',
+    phone: '',
+    address: ''
+  });
+
   // Búsqueda
   const normalizedQuery = (search || '').trim().toLowerCase();
 
-  const filteredClients = clients.filter((client) => {
+  const clientsByStatus = clients.filter((client) => {
+    if (clientStatus === 'activos') {
+      return client.active === true;
+    }
+
+    if (clientStatus === 'inactivos') {
+      return client.active === false;
+    }
+
+    return true;
+  });
+
+  const filteredClients = clientsByStatus.filter((client) => {
     const searchableText = [
       client.name,
       client.email,
@@ -107,6 +153,72 @@ export default function ClientesView() {
     openBookingModal(getLocalToday(), clientId);
   };
 
+  const openEditClient = (client) => {
+    setSelectedClient(null);
+    setActionClient(client);
+    setActionError('');
+
+    setEditForm({
+      name: client.name || '',
+      email: client.email || '',
+      phone: client.phone || '',
+      address: client.address || ''
+    });
+
+    setClientAction('edit');
+  };
+
+  const openStatusConfirmation = (client) => {
+    setSelectedClient(null);
+    setActionClient(client);
+    setActionError('');
+
+    setClientAction(
+      client.active ? 'deactivate' : 'activate'
+    );
+  };
+
+  const closeClientAction = () => {
+    if (saving) return;
+
+    setClientAction(null);
+    setActionClient(null);
+    setActionError('');
+  };
+
+  const handleClientAction = async (event) => {
+    event.preventDefault();
+
+    if (!actionClient || saving) return;
+
+    setActionError('');
+
+    try {
+      if (clientAction === 'edit') {
+        await handleUpdateClient(actionClient.id, {
+          name: editForm.name.trim(),
+          email: editForm.email.trim().toLowerCase(),
+          phone: editForm.phone.trim(),
+          address: editForm.address.trim()
+        });
+      } else if (clientAction === 'deactivate') {
+        await handleDeactivateClient(actionClient.id);
+      } else if (clientAction === 'activate') {
+        await handleReactivateClient(actionClient.id);
+      } else {
+        return;
+      }
+
+      setClientAction(null);
+      setActionClient(null);
+      setActionError('');
+    } catch (error) {
+      setActionError(
+        error.message || 'No se pudo completar la operación.'
+      );
+    }
+  };
+
   const primaryButtonSx = {
     bgcolor: '#68745B',
     color: '#FFFFFF',
@@ -135,6 +247,88 @@ export default function ClientesView() {
     '&:hover': {
       borderColor: '#68745B',
       bgcolor: '#F1F4EE'
+    }
+  };
+
+  const openAccessAction = (client, action) => {
+    if (!client.active || saving || accessSaving) {
+      return;
+    }
+
+    setAccessClient(client);
+    setAccessAction(action);
+    setAccessError('');
+    setAccessSuccess('');
+    setTemporaryPassword('');
+  };
+
+  const closeAccessAction = () => {
+    if (accessSaving) return;
+
+    setAccessAction(null);
+    setAccessClient(null);
+    setAccessError('');
+    setAccessSuccess('');
+    setTemporaryPassword('');
+  };
+
+  const handleAccessAction = async () => {
+    if (
+      !accessClient?.id ||
+      !accessKey ||
+      !accessClient.active ||
+      accessSaving ||
+      accessSuccess
+    ) {
+      return;
+    }
+
+    setAccessSaving(true);
+    setAccessError('');
+
+    try {
+      if (accessAction === 'enable') {
+
+        await habilitarAccesoCliente(
+          accessClient.id,
+          accessKey
+        );
+
+        setAccessSuccess(
+          'La cuenta de acceso del cliente está habilitada.'
+        );
+
+      } else if (accessAction === 'reset') {
+
+        const result = await restablecerContrasenaCliente(
+          accessClient.id,
+          accessKey
+        );
+
+        if (!result.temporary_password) {
+          throw new Error(
+            'No se recibió la contraseña temporal.'
+          );
+        }
+
+        setTemporaryPassword(
+          result.temporary_password
+        );
+
+        setAccessSuccess(
+          'La contraseña se restableció correctamente.'
+        );
+      }
+
+    } catch (error) {
+
+      setAccessError(
+        error.message ||
+        'No se pudo realizar la operación.'
+      );
+
+    } finally {
+      setAccessSaving(false);
     }
   };
 
@@ -255,7 +449,7 @@ export default function ClientesView() {
               color="text.secondary"
               sx={{ mt: 0.5 }}
             >
-              {filteredClients.length} de {totalClients} clientes
+              {totalClients} clientes registrados
             </Typography>
           </Box>
 
@@ -399,6 +593,65 @@ export default function ClientesView() {
           </Stack>
         </Stack>
 
+        <Stack
+          direction={{ xs: 'column', sm: 'row' }}
+          alignItems={{ xs: 'stretch', sm: 'center' }}
+          spacing={2}
+          sx={{ mb: 3 }}
+        >
+          <ToggleButtonGroup
+            exclusive
+            size="small"
+            value={clientStatus}
+            aria-label="Estado de clientes"
+            onChange={(_event, value) => {
+              if (value !== null) {
+                setClientStatus(value);
+              }
+            }}
+            sx={{
+              bgcolor: '#F1F4EE',
+              borderRadius: 2,
+              '& .MuiToggleButton-root': {
+                textTransform: 'none',
+                color: '#526047',
+                px: 2
+              }
+            }}
+          >
+            <ToggleButton value="activos">
+              Activos
+            </ToggleButton>
+
+            <ToggleButton value="inactivos">
+              Inactivos
+            </ToggleButton>
+
+            <ToggleButton value="todos">
+              Todos
+            </ToggleButton>
+          </ToggleButtonGroup>
+
+          <Typography variant="body2" color="text.secondary">
+            {filteredClients.length} de {clientsByStatus.length} clientes
+          </Typography>
+        </Stack>
+
+        {directoryError && (
+          <Alert severity="error" sx={{ mb: 2 }}>
+            {directoryError}
+          </Alert>
+        )}
+
+        {directoryLoading && (
+          <Stack alignItems="center" sx={{ py: 3 }}>
+            <CircularProgress size={28} />
+            <Typography variant="body2" sx={{ mt: 1 }}>
+              Actualizando directorio...
+            </Typography>
+          </Stack>
+        )}
+
         {/* SIN CLIENTES */}
         {totalClients === 0 ? (
           <EmptyState
@@ -490,12 +743,12 @@ export default function ClientesView() {
                     </Typography>
 
                     <Chip
-                      label="Cliente registrado"
+                      label={client.active ? 'Activo' : 'Inactivo'}
                       size="small"
                       sx={{
                         mt: 0.5,
-                        bgcolor: '#E9EDE4',
-                        color: '#526047'
+                        bgcolor: client.active ? '#E9EDE4' : '#FCE8E6',
+                        color: client.active ? '#526047' : '#A33A32'
                       }}
                     />
                   </Box>
@@ -572,6 +825,7 @@ export default function ClientesView() {
                     variant="contained"
                     fullWidth
                     onClick={() => handleCreateBooking(client)}
+                    disabled={!client.active || saving}
                     sx={{
                       minWidth: 0,
                       minHeight: 38,
@@ -587,6 +841,79 @@ export default function ClientesView() {
                     Reservar evento
                   </Button>
                 </Stack>
+
+                <Stack
+                  direction="row"
+                  spacing={1}
+                  sx={{ mt: 1 }}
+                >
+                  {client.active && (
+                    <Button
+                      fullWidth
+                      variant="outlined"
+                      disabled={saving}
+                      onClick={() => openEditClient(client)}
+                      sx={{
+                        ...secondaryButtonSx,
+                        fontSize: 12
+                      }}
+                    >
+                      Editar cliente
+                    </Button>
+                  )}
+
+                  <Button
+                    fullWidth
+                    variant="outlined"
+                    color={client.active ? 'error' : 'success'}
+                    disabled={saving}
+                    onClick={() => openStatusConfirmation(client)}
+                    sx={{
+                      borderRadius: 2.5,
+                      textTransform: 'none',
+                      fontSize: 12
+                    }}
+                  >
+                    {client.active
+                      ? 'Inactivar cliente'
+                      : 'Reactivar cliente'}
+                  </Button>
+                </Stack>
+                {client.active && (
+                  <Stack spacing={1} sx={{ mt: 1 }}>
+
+                    <Button
+                      fullWidth
+                      variant="outlined"
+                      disabled={saving || accessSaving}
+                      onClick={() =>
+                        openAccessAction(client, 'enable')
+                      }
+                      sx={{
+                        ...secondaryButtonSx,
+                        fontSize: 12
+                      }}
+                    >
+                      Habilitar acceso
+                    </Button>
+
+                    <Button
+                      fullWidth
+                      variant="outlined"
+                      disabled={saving || accessSaving}
+                      onClick={() =>
+                        openAccessAction(client, 'reset')
+                      }
+                      sx={{
+                        ...secondaryButtonSx,
+                        fontSize: 12
+                      }}
+                    >
+                      Restablecer contraseña
+                    </Button>
+
+                  </Stack>
+                )}
               </Paper>
             ))}
           </Box>
@@ -607,6 +934,7 @@ export default function ClientesView() {
                   <TableCell>Correo electrónico</TableCell>
                   <TableCell>Teléfono</TableCell>
                   <TableCell>Dirección</TableCell>
+                  <TableCell>Estado</TableCell>
                   <TableCell align="right">Acciones</TableCell>
                 </TableRow>
               </TableHead>
@@ -661,11 +989,22 @@ export default function ClientesView() {
                       {client.address || 'No registrada'}
                     </TableCell>
 
+                    <TableCell>
+                      <Chip
+                        size="small"
+                        label={client.active ? 'Activo' : 'Inactivo'}
+                        color={client.active ? 'success' : 'default'}
+                      />
+                    </TableCell>
+
                     <TableCell align="right">
                       <Stack
                         direction="row"
+                        useFlexGap
+                        flexWrap="wrap"
                         spacing={1}
                         justifyContent="flex-end"
+                        sx={{ minWidth: 280 }}
                       >
                         <Button
                           size="small"
@@ -683,6 +1022,7 @@ export default function ClientesView() {
                           size="small"
                           variant="contained"
                           onClick={() => handleCreateBooking(client)}
+                          disabled={!client.active || saving}
                           sx={{
                             bgcolor: '#68745B',
                             '&:hover': {
@@ -693,6 +1033,49 @@ export default function ClientesView() {
                         >
                           Reservar
                         </Button>
+
+                        {client.active && (
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            disabled={saving}
+                            onClick={() => openEditClient(client)}
+                          >
+                            Editar cliente
+                          </Button>
+                        )}
+
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          color={client.active ? 'error' : 'success'}
+                          disabled={saving}
+                          onClick={() => openStatusConfirmation(client)}
+                        >
+                          {client.active
+                            ? 'Inactivar cliente'
+                            : 'Reactivar cliente'}
+                        </Button>
+                        {client.active && (
+                          <>
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              disabled={saving || accessSaving}
+                              onClick={() => openAccessAction(client, 'enable')}
+                            >
+                              Habilitar acceso
+                            </Button>
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              disabled={saving || accessSaving}
+                              onClick={() => openAccessAction(client, 'reset')}
+                            >
+                              Restablecer contraseña
+                            </Button>
+                          </>
+                        )}
                       </Stack>
                     </TableCell>
                   </TableRow>
@@ -857,6 +1240,7 @@ export default function ClientesView() {
                   variant="contained"
                   fullWidth
                   onClick={() => handleBooking(selectedClient.id)}
+                  disabled={!selectedClient.active || saving}
                   sx={{
                     bgcolor: '#68745B',
                     '&:hover': {
@@ -870,6 +1254,277 @@ export default function ClientesView() {
             </DialogContent>
           </>
         )}
+      </Dialog>
+
+
+      <Dialog
+        open={Boolean(clientAction)}
+        onClose={closeClientAction}
+        fullWidth
+        maxWidth="sm"
+        PaperProps={{
+          sx: {
+            borderRadius: 4,
+            bgcolor: '#FFFFFF'
+          }
+        }}
+      >
+        <Box
+          component="form"
+          onSubmit={handleClientAction}
+        >
+          <DialogTitle
+            sx={{
+              fontFamily: 'Georgia, serif',
+              color: '#343B32'
+            }}
+          >
+            {clientAction === 'edit'
+              ? 'Editar cliente'
+              : clientAction === 'deactivate'
+                ? 'Inactivar cliente'
+                : 'Reactivar cliente'}
+          </DialogTitle>
+
+          <DialogContent dividers>
+            <Stack spacing={2.5}>
+
+              {actionError && (
+                <Alert severity="error">
+                  {actionError}
+                </Alert>
+              )}
+
+              {clientAction === 'edit' ? (
+                <>
+                  <TextField
+                    label="Nombre completo"
+                    value={editForm.name}
+                    onChange={(event) =>
+                      setEditForm({
+                        ...editForm,
+                        name: event.target.value
+                      })
+                    }
+                    inputProps={{
+                      minLength: 3,
+                      maxLength: 150
+                    }}
+                    required
+                    fullWidth
+                    disabled={saving}
+                  />
+
+                  <TextField
+                    label="Correo electrónico"
+                    type="email"
+                    value={editForm.email}
+                    onChange={(event) =>
+                      setEditForm({
+                        ...editForm,
+                        email: event.target.value
+                      })
+                    }
+                    inputProps={{
+                      maxLength: 160
+                    }}
+                    required
+                    fullWidth
+                    disabled={saving}
+                  />
+
+                  <TextField
+                    label="Teléfono"
+                    value={editForm.phone}
+                    onChange={(event) =>
+                      setEditForm({
+                        ...editForm,
+                        phone: event.target.value
+                          .replace(/\D/g, '')
+                          .slice(0, 10)
+                      })
+                    }
+                    inputProps={{
+                      pattern: '[0-9]{10}',
+                      maxLength: 10,
+                      inputMode: 'numeric'
+                    }}
+                    required
+                    fullWidth
+                    disabled={saving}
+                  />
+
+                  <TextField
+                    label="Domicilio de entrega"
+                    value={editForm.address}
+                    onChange={(event) =>
+                      setEditForm({
+                        ...editForm,
+                        address: event.target.value
+                      })
+                    }
+                    inputProps={{
+                      minLength: 5,
+                      maxLength: 250
+                    }}
+                    multiline
+                    rows={3}
+                    required
+                    fullWidth
+                    disabled={saving}
+                  />
+                </>
+              ) : (
+                <>
+                  <Typography>
+                    Cliente: {actionClient?.name}
+                  </Typography>
+
+                  <Typography color="text.secondary">
+                    Identificador: {actionClient?.id}
+                  </Typography>
+
+                  <Typography color="text.secondary">
+                    {actionClient?.email}
+                  </Typography>
+
+                  {clientAction === 'deactivate' ? (
+                    <Alert severity="warning">
+                      El cliente y su cuenta de acceso serán
+                      inactivados. Su información e historial
+                      permanecerán registrados.
+                    </Alert>
+                  ) : (
+                    <Alert severity="info">
+                      El cliente volverá a estar disponible
+                      para nuevas reservaciones. Su cuenta de
+                      acceso no se reactivará automáticamente.
+                    </Alert>
+                  )}
+                </>
+              )}
+
+            </Stack>
+          </DialogContent>
+
+          <DialogActions sx={{ p: 2.5 }}>
+            <Button
+              onClick={closeClientAction}
+              disabled={saving}
+            >
+              Volver
+            </Button>
+
+            <Button
+              type="submit"
+              variant="contained"
+              disabled={saving}
+              color={
+                clientAction === 'deactivate'
+                  ? 'error'
+                  : 'success'
+              }
+            >
+              {saving
+                ? 'Procesando...'
+                : clientAction === 'edit'
+                  ? 'Guardar cambios'
+                  : clientAction === 'deactivate'
+                    ? 'Confirmar inactivación'
+                    : 'Confirmar reactivación'}
+            </Button>
+          </DialogActions>
+        </Box>
+      </Dialog>
+
+      {/* ADMINISTRACIÓN DE ACCESO DEL CLIENTE */}
+      <Dialog
+        open={Boolean(accessAction)}
+        onClose={closeAccessAction}
+        disableEscapeKeyDown={accessSaving}
+        fullWidth
+        maxWidth="sm"
+        PaperProps={{ sx: { borderRadius: 4, bgcolor: '#FFFFFF' } }}
+      >
+        <DialogTitle sx={{ fontFamily: 'Georgia, serif', color: '#343B32' }}>
+          {accessAction === 'enable'
+            ? 'Habilitar acceso del cliente'
+            : 'Restablecer contraseña'}
+        </DialogTitle>
+        <DialogContent dividers>
+          <Stack spacing={2.5}>
+            <Typography fontWeight={600}>
+              Cliente: {accessClient?.name}
+            </Typography>
+            <Typography color="text.secondary">
+              Identificador: {accessClient?.id}
+            </Typography>
+            <Typography color="text.secondary">
+              {accessClient?.email}
+            </Typography>
+            {accessError && <Alert severity="error">{accessError}</Alert>}
+            {accessSuccess ? (
+              <>
+                <Alert severity="success">{accessSuccess}</Alert>
+                {temporaryPassword && (
+                  <>
+                    <TextField
+                      label="Contraseña temporal"
+                      value={temporaryPassword}
+                      fullWidth
+                      autoComplete="off"
+                      InputProps={{ readOnly: true }}
+                    />
+                    <Alert severity="warning">
+                      Guarda esta contraseña antes de cerrar la ventana.
+                      Compártela únicamente con el cliente mediante un canal seguro.
+                      Deberá cambiarla al iniciar sesión.
+                    </Alert>
+                  </>
+                )}
+              </>
+            ) : accessAction === 'enable' ? (
+              <Alert severity="info">
+                Se habilitará la cuenta de acceso asociada a este cliente.
+                No se modificará su contraseña.
+              </Alert>
+            ) : (
+              <Alert severity="warning">
+                Se generará una nueva contraseña temporal.
+                La contraseña anterior dejará de funcionar y las sesiones
+                anteriores serán invalidadas. Verifica la identidad del cliente
+                antes de restablecer su contraseña.
+              </Alert>
+            )}
+            {accessSaving && (
+              <Stack alignItems="center">
+                <CircularProgress size={28} />
+                <Typography variant="body2" sx={{ mt: 1 }}>
+                  Procesando operación...
+                </Typography>
+              </Stack>
+            )}
+          </Stack>
+        </DialogContent>
+        <DialogActions sx={{ p: 2.5 }}>
+          <Button onClick={closeAccessAction} disabled={accessSaving}>
+            {accessSuccess ? 'Cerrar' : 'Cancelar'}
+          </Button>
+          {!accessSuccess && (
+            <Button
+              variant="contained"
+              disabled={accessSaving}
+              onClick={handleAccessAction}
+              sx={{ bgcolor: '#68745B', '&:hover': { bgcolor: '#59634B' } }}
+            >
+              {accessSaving
+                ? 'Procesando...'
+                : accessAction === 'enable'
+                  ? 'Confirmar habilitación'
+                  : 'Confirmar restablecimiento'}
+            </Button>
+          )}
+        </DialogActions>
       </Dialog>
     </Box>
   );

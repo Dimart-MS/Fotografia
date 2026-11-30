@@ -49,7 +49,7 @@ export default function BookingRequestView({
         setLoadingPackages(true);
         setError('');
 
-        const response = await fetchPaquetes();
+        const response = await fetchPaquetes(session?.token);
 
         const activePackages = Array.isArray(response)
           ? response.filter((item) => item.active !== false)
@@ -65,7 +65,7 @@ export default function BookingRequestView({
     };
 
     loadPackages();
-  }, []);
+  }, [session?.token]);
 
   // Identificar el paquete seleccionado
   const selectedPackage = useMemo(
@@ -116,11 +116,11 @@ export default function BookingRequestView({
   // Formatear fecha seleccionada
   const formattedDate = selectedDate
     ? new Intl.DateTimeFormat('es-MX', {
-        weekday: 'long',
-        day: 'numeric',
-        month: 'long',
-        year: 'numeric'
-      }).format(new Date(`${selectedDate}T12:00:00`))
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric'
+    }).format(new Date(`${selectedDate}T12:00:00`))
     : 'No se ha seleccionado una fecha';
 
   return (

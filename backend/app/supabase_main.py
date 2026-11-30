@@ -25,6 +25,16 @@ from app.api.routes.pagos import create_pagos_router
 from app.auth import create_auth_router
 from app.core.config import settings
 from app.core.security import require_user
+from app.core.audit_middleware import AuditMiddleware
+from app.core.audit_logger import registrar_evento
+from uuid import UUID
+from app.core.e2e_middleware import E2EMiddleware
+from app.infrastructure.e2e_transaction import (
+    E2ETransaction,
+)
+from app.infrastructure.e2e_engine import (
+    E2EEngine,
+)
 from app.domain.supabase_models import cargar_modelos_supabase
 
 from app.infrastructure.database import (
@@ -107,33 +117,71 @@ async def revisar_vencimientos_periodicamente(app: FastAPI):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     engine = supabase_database()
-
+    controller = None
+    tarea_vencimientos = None
     try:
         _, tablas = cargar_modelos_supabase(engine)
-
-        app.state.engine = engine
-
+        motor_repositorios = engine
+        if settings.E2E_TRANSACTION_ENABLED:
+            if not settings.E2E_ISOLATION_ENABLED:
+                raise RuntimeError(
+                    "El aislamiento E2E debe estar habilitado."
+                )
+            execution_id = str(
+                UUID(settings.E2E_TRANSACTION_EXECUTION_ID)
+            )
+            if execution_id != settings.E2E_TRANSACTION_EXECUTION_ID:
+                raise RuntimeError(
+                    "Identificador E2E no canonico."
+                )
+            if len(settings.E2E_TRANSACTION_SECRET) < 32:
+                raise RuntimeError(
+                    "La clave E2E debe tener al menos 32 caracteres."
+                )
+            controller = E2ETransaction(engine)
+            controller.start(execution_id)
+            registrar_evento(
+                modulo="PRUEBAS_E2E",
+                accion="INICIAR_TRANSACCION",
+                resultado="EXITO",
+                usuario="Ejecutor automatizado",
+                rol="Sistema",
+                execution_id=execution_id,
+                detalle="Transaccion exclusiva E2E iniciada.",
+            )
+            motor_repositorios = E2EEngine(
+                engine,
+                controller,
+                require_context=True,
+            )
+            logger.info(
+                "Transaccion E2E iniciada: %s",
+                execution_id,
+            )
+        app.state.e2e_controller = controller
+        app.state.engine = motor_repositorios
+        app.state.database_engine = engine
         app.state.clientes_repo = SupabaseClientesRepository(
-            engine,
+            motor_repositorios,
             tablas["clientes"],
             tablas["usuarios"],
             tablas["auditoria"],
         )
 
         app.state.usuarios_repo = SupabaseUserRepository(
-            engine,
+            motor_repositorios,
             tablas["usuarios"],
             tablas["clientes"],
         )
 
         app.state.paquetes_repo = SupabasePaquetesRepository(
-            engine,
+            motor_repositorios,
             tablas["paquetes"],
             tablas["auditoria"],
         )
 
         app.state.reservas_repo = SupabaseReservasRepository(
-            engine,
+            motor_repositorios,
             tablas["reservaciones"],
             tablas["clientes"],
             tablas["paquetes"],
@@ -148,7 +196,7 @@ async def lifespan(app: FastAPI):
 
         # Repositorio de galerías y entregas
         app.state.galerias_repo = SupabaseGaleriasRepository(
-            engine,
+            motor_repositorios,
             tablas["galerias"],
             tablas["fotografias"],
             tablas["videos"],
@@ -158,11 +206,15 @@ async def lifespan(app: FastAPI):
         )
 
         # Almacenamiento de fotografías y videos
-        app.state.storage = SupabaseStorage()
+        if settings.E2E_TRANSACTION_ENABLED:
+            from app.infrastructure.e2e_storage import E2EStorage
+            app.state.storage = E2EStorage()
+        else:
+            app.state.storage = SupabaseStorage()
 
         # Repositorio de ventas
         app.state.ventas_repo = SupabaseVentasRepository(
-            engine,
+            motor_repositorios,
             tablas["ventas"],
             tablas["detalle_ventas"],
             tablas["clientes"],
@@ -172,7 +224,7 @@ async def lifespan(app: FastAPI):
 
         # Repositorio de pagos
         app.state.pagos_repo = SupabasePagosRepository(
-            engine,
+            motor_repositorios,
             tablas["pagos"],
             tablas["comprobantes_pago"],
             tablas["historial_validaciones_pago"],
@@ -184,30 +236,97 @@ async def lifespan(app: FastAPI):
 
         # Repositorio de vencimientos de anticipos
         app.state.vencimientos_repo = SupabaseVencimientosRepository(
-            engine,
+            motor_repositorios,
             tablas["reservaciones"],
             tablas["ventas"],
             tablas["pagos"],
             tablas["comprobantes_pago"],
         )
 
-        # Tarea periódica de revisión de vencimientos
-        tarea_vencimientos = asyncio.create_task(
-            revisar_vencimientos_periodicamente(app)
-        )
-
+        # La tarea automatica solo se ejecuta
+        # durante el funcionamiento normal.
+        if not settings.E2E_TRANSACTION_ENABLED:
+            tarea_vencimientos = asyncio.create_task(
+                revisar_vencimientos_periodicamente(app)
+            )
+        else:
+            logger.info(
+                "Revision automatica de vencimientos "
+                "deshabilitada en el proceso E2E."
+            )
         try:
             yield
         finally:
-            tarea_vencimientos.cancel()
-
-            try:
-                await tarea_vencimientos
-            except asyncio.CancelledError:
-                pass
-
+            if tarea_vencimientos is not None:
+                tarea_vencimientos.cancel()
+                try:
+                    await tarea_vencimientos
+                except asyncio.CancelledError:
+                    pass
     finally:
-        engine.dispose()
+        if settings.E2E_TRANSACTION_ENABLED and hasattr(app.state, "storage"):
+            app.state.storage.objetos.clear()
+            app.state.storage.enlaces.clear()
+        try:
+            if (
+                controller is not None
+                and controller.execution_id is not None
+            ):
+                execution_id = controller.execution_id
+
+                try:
+
+                    if not controller.active:
+                        raise RuntimeError(
+                            "La transaccion E2E no esta activa."
+                        )
+
+                    controller.finish(execution_id)
+
+                    if (
+                        controller.active
+                        or controller.execution_id is not None
+                    ):
+                        raise RuntimeError(
+                            "El controlador no se cerro correctamente."
+                        )
+
+                except Exception:
+
+                    registrar_evento(
+                        modulo="PRUEBAS_E2E",
+                        accion="ROLLBACK",
+                        resultado="ERROR",
+                        usuario="Ejecutor automatizado",
+                        rol="Sistema",
+                        execution_id=execution_id,
+                        detalle="Rollback no confirmado.",
+                    )
+
+                    raise
+
+                else:
+
+                    registrar_evento(
+                        modulo="PRUEBAS_E2E",
+                        accion="ROLLBACK",
+                        resultado="EXITO",
+                        usuario="Ejecutor automatizado",
+                        rol="Sistema",
+                        execution_id=execution_id,
+                        detalle=(
+                            "Rollback ejecutado y controlador cerrado. "
+                            "Pendiente verificar restauracion de datos."
+                        ),
+                    )
+
+                    logger.info(
+                        "Rollback E2E finalizado: %s",
+                        execution_id,
+                    )
+
+        finally:
+            engine.dispose()
 
 
 # ==============================
@@ -219,6 +338,13 @@ app = FastAPI(
     version=settings.VERSION,
     lifespan=lifespan,
 )
+
+
+# Control del contexto transaccional E2E.
+app.add_middleware(E2EMiddleware)
+
+# Middleware centralizado de auditoria.
+app.add_middleware(AuditMiddleware)
 
 
 # ==============================
@@ -243,6 +369,8 @@ app.add_middleware(
     allow_headers=[
         "Authorization",
         "Content-Type",
+        "X-Execution-ID",
+        "X-E2E-Authorization",
     ],
 )
 
@@ -269,18 +397,28 @@ class UsuariosRepoProxy:
             password_hash,
         )
 
-    def change_password(self, user_id, current_password, new_password):
+    def change_password(
+        self,
+        user_id,
+        current_password,
+        new_password,
+        expected_version,
+    ):
         return app.state.usuarios_repo.change_password(
             user_id,
             current_password,
             new_password,
+            expected_version,
         )
 
 
 usuarios_proxy = UsuariosRepoProxy()
 
 # Autenticación básica: permite cambiar la contraseña temporal.
-usuario_autenticado_basico = require_user(usuarios_proxy)
+usuario_autenticado_basico = require_user(
+    usuarios_proxy,
+    allow_password_change=True,
+)
 
 
 def usuario_autenticado(
@@ -353,6 +491,32 @@ app.include_router(
     create_pagos_router(usuario_autenticado)
 )
 
+if settings.E2E_TRANSACTION_ENABLED:
+    from fastapi import Depends, Request, HTTPException
+    from starlette.responses import Response
+
+    @app.put("/api/e2e-archivos/{token}")
+    async def subir_archivo_e2e(token: str, request: Request, usuario=Depends(solo_administrador)):
+        storage = request.app.state.storage
+        ruta, _, mime = storage.resolver(token, "PUT")
+        contenido = bytearray()
+        async for bloque in request.stream():
+            contenido.extend(bloque)
+            if len(contenido) > 50 * 1024 * 1024:
+                raise HTTPException(413, "Archivo demasiado grande")
+        if request.headers.get("content-type") != mime:
+            raise HTTPException(415, "Tipo incorrecto")
+        storage.subir(ruta, contenido, mime)
+        return {"ok": True}
+
+    @app.get("/api/e2e-archivos/{token}")
+    def descargar_archivo_e2e(token: str, request: Request, usuario=Depends(usuario_autenticado)):
+        storage = request.app.state.storage
+        ruta, _, _ = storage.resolver(token, "GET")
+        contenido, mime = storage.objetos[ruta]
+        return Response(contenido, media_type=mime)
+
+
 
 # ==============================
 # SALUD DEL SERVICIO
@@ -360,10 +524,24 @@ app.include_router(
 
 @app.get("/health", tags=["Salud"])
 def health():
-    check_database_health(app.state.engine)
+    check_database_health(
+        app.state.database_engine
+    )
+    controller = app.state.e2e_controller
+    if settings.E2E_TRANSACTION_ENABLED:
 
+        if controller is None or not controller.active:
+            raise HTTPException(
+                status_code=503,
+                detail="Transaccion E2E no disponible.",
+            )
     return {
         "status": "ok",
         "database": "supabase",
         "service": "luz-memoria-api",
+        "mode": (
+            "e2e"
+            if settings.E2E_TRANSACTION_ENABLED
+            else "normal"
+        ),
     }

@@ -448,7 +448,7 @@ export default function CustomerPortalView({
           const total = moneyValue(reservation.total_cents);
           const paid = moneyValue(reservation.paid_cents);
           return (
-            <Paper key={reservation.id} elevation={0} sx={{ p: { xs: 2, sm: 3 }, border: '1px solid #E2E5DD', borderRadius: 3 }}>
+            <Paper key={reservation.id} data-testid={`cliente-reserva-${reservation.id}`} elevation={0} sx={{ p: { xs: 2, sm: 3 }, border: '1px solid #E2E5DD', borderRadius: 3 }}>
               <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', sm: 'center' }} gap={2}>
                 <Box>
                   <Typography variant="h6" sx={{ fontFamily: 'Georgia, serif', color: '#343B32' }}>{reservation.event_type || 'Evento'}</Typography>
@@ -785,7 +785,7 @@ export default function CustomerPortalView({
         {galleries.map((gallery, index) => {
           const id = getGalleryId(gallery) ?? index;
           return (
-            <Card key={id} elevation={0} sx={{ border: '1px solid #E2E5DD', borderRadius: 3, overflow: 'hidden' }}>
+            <Card key={id} data-testid={`cliente-galeria-${id}`} elevation={0} sx={{ border: '1px solid #E2E5DD', borderRadius: 3, overflow: 'hidden' }}>
               <Box sx={{ height: 110, bgcolor: '#EEF0E9', display: 'grid', placeItems: 'center', color: '#68745B' }}><Icon name="image" size={38} /></Box>
               <CardContent>
                 <Typography variant="h6" sx={{ fontFamily: 'Georgia, serif', color: '#343B32' }}>{gallery.titulo || gallery.nombre || `Galería ${index + 1}`}</Typography>

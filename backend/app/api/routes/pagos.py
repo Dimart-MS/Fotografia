@@ -8,6 +8,20 @@ from app.infrastructure.supabase_comprobantes_storage import SupabaseComprobante
 from app.infrastructure.supabase_pagos_repository import fecha_limite_en_utc
 from decimal import Decimal
 
+from app.core.config import settings
+from app.core.e2e_guard import verificar_recurso_e2e
+
+def storage_para(request):
+    return request.app.state.storage if settings.E2E_TRANSACTION_ENABLED else SupabaseComprobantesStorage()
+
+def verificar_comprobante(request, identificador):
+    if not settings.E2E_TRANSACTION_ENABLED:
+        return
+    repo = request.app.state.pagos_repo
+    with repo.engine.connect() as c:
+        rid = c.execute(select(repo.comprobantes.c.id_reservacion).where(repo.comprobantes.c.id_comprobante == identificador)).scalar_one_or_none()
+    verificar_recurso_e2e(request, "reservacion", rid)
+
 MAX_BYTES = 10 * 1024 * 1024
 
 class RevisionComprobante(BaseModel):
@@ -66,6 +80,7 @@ def create_pagos_router(usuario_autenticado):
                 'Solo los clientes pueden presentar comprobantes.'
             )
 
+        verificar_recurso_e2e(request, "reservacion", id_reservacion)
         repo = request.app.state.pagos_repo
 
         # Verificación preliminar antes de subir el archivo.
@@ -167,7 +182,7 @@ def create_pagos_router(usuario_autenticado):
             f'{uuid4().hex}.{extension}'
         )
 
-        storage = SupabaseComprobantesStorage()
+        storage = storage_para(request)
         storage.subir(ruta, contenido, mime)
 
         try:
@@ -210,7 +225,8 @@ def create_pagos_router(usuario_autenticado):
             ).first()
         if fila is None:
             raise HTTPException(404, 'Comprobante no encontrado.')
-        return {'url': SupabaseComprobantesStorage().url_firmada(fila.ruta_storage)}
+        verificar_comprobante(request, id_comprobante)
+        return {'url': storage_para(request).url_firmada(fila.ruta_storage)}
 
     @router.post('/comprobantes/{id_comprobante}/aprobar')
     def aprobar(
@@ -219,6 +235,7 @@ def create_pagos_router(usuario_autenticado):
         request: Request,
         usuario=Depends(administrador),
     ):
+        verificar_comprobante(request, id_comprobante)
         return request.app.state.pagos_repo.revisar_comprobante(
             id_comprobante=id_comprobante,
             usuario=usuario,
@@ -228,6 +245,7 @@ def create_pagos_router(usuario_autenticado):
 
     @router.post('/comprobantes/{id_comprobante}/rechazar')
     def rechazar(id_comprobante: int, datos: RevisionComprobante, request: Request, usuario=Depends(administrador)):
+        verificar_comprobante(request, id_comprobante)
         return request.app.state.pagos_repo.revisar_comprobante(
             id_comprobante=id_comprobante, usuario=usuario, aprobar=False, motivo=datos.motivo,
         )

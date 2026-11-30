@@ -251,6 +251,8 @@ export default function AvailabilityView({ onBack, onContinue }) {
                             return (
                                 <Button
                                     key={key}
+                                    data-testid={`calendar-day-${key}`}
+                                    aria-pressed={selected}
                                     disabled={disabled}
                                     title={
                                         occupied

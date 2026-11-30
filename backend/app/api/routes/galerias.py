@@ -8,6 +8,8 @@ from pathlib import Path
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from app.core.config import settings
+from app.core.e2e_guard import verificar_recurso_e2e
 from pydantic import BaseModel, Field, HttpUrl
 
 MAX_FOTOGRAFIA_BYTES = 50 * 1024 * 1024
@@ -117,6 +119,7 @@ def create_galerias_router(usuario_autenticado, solo_administrador):
         request: Request,
         usuario=Depends(solo_administrador),
     ):
+        verificar_recurso_e2e(request, "reservacion", datos.id_reservacion)
         repo = obtener_repo(request)
 
         try:
@@ -149,6 +152,7 @@ def create_galerias_router(usuario_autenticado, solo_administrador):
         request: Request,
         usuario=Depends(solo_administrador),
     ):
+        verificar_recurso_e2e(request, "galeria", id_galeria)
         galeria = obtener_repo(request).publicar_galeria(
             id_galeria,
             True,
@@ -165,6 +169,7 @@ def create_galerias_router(usuario_autenticado, solo_administrador):
         request: Request,
         usuario=Depends(solo_administrador),
     ):
+        verificar_recurso_e2e(request, "galeria", id_galeria)
         galeria = obtener_repo(request).publicar_galeria(
             id_galeria,
             False,
@@ -182,6 +187,7 @@ def create_galerias_router(usuario_autenticado, solo_administrador):
         request: Request,
         usuario=Depends(solo_administrador),
     ):
+        verificar_recurso_e2e(request, "galeria", id_galeria)
         repo = obtener_repo(request)
         galeria = repo.obtener_galeria(id_galeria, usuario)
 
@@ -235,6 +241,7 @@ def create_galerias_router(usuario_autenticado, solo_administrador):
         request: Request,
         usuario=Depends(solo_administrador),
     ):
+        verificar_recurso_e2e(request, "galeria", id_galeria)
         repo = obtener_repo(request)
         galeria = repo.obtener_galeria(id_galeria, usuario)
 
@@ -254,6 +261,9 @@ def create_galerias_router(usuario_autenticado, solo_administrador):
                 400,
                 "La ruta del archivo no es válida.",
             )
+
+        if settings.E2E_TRANSACTION_ENABLED:
+            request.app.state.storage.verificar(datos.ruta_storage, datos.tipo_mime, datos.tamano_bytes)
 
         try:
             contenido = datos.model_dump()
@@ -376,6 +386,7 @@ def create_galerias_router(usuario_autenticado, solo_administrador):
         request: Request,
         usuario=Depends(solo_administrador),
     ):
+        verificar_recurso_e2e(request, "galeria", id_galeria)
         repo = obtener_repo(request)
         galeria = repo.obtener_galeria(id_galeria, usuario)
 
@@ -433,6 +444,7 @@ def create_galerias_router(usuario_autenticado, solo_administrador):
         request: Request,
         usuario=Depends(solo_administrador),
     ):
+        verificar_recurso_e2e(request, "galeria", id_galeria)
         repo = obtener_repo(request)
         galeria = repo.obtener_galeria(id_galeria, usuario)
 
@@ -459,6 +471,9 @@ def create_galerias_router(usuario_autenticado, solo_administrador):
                 "La ruta del archivo no es válida.",
             )
 
+        if settings.E2E_TRANSACTION_ENABLED:
+            request.app.state.storage.verificar(datos.ruta_storage, datos.tipo_mime, datos.tamano_bytes)
+
         contenido = {
             "id_galeria": id_galeria,
             "titulo": datos.nombre_archivo,
@@ -470,6 +485,10 @@ def create_galerias_router(usuario_autenticado, solo_administrador):
         try:
             return repo.registrar_video(contenido)
         except Exception as exc:
+            if settings.E2E_TRANSACTION_ENABLED:
+                from sqlalchemy.exc import IntegrityError
+                if isinstance(exc, IntegrityError) and getattr(getattr(exc.orig, "diag", None), "constraint_name", None) == "videos_url_externa_check":
+                    raise HTTPException(409, "Restriccion existente videos_url_externa_check") from exc
             print(f"ERROR AL REGISTRAR VIDEO: {exc}")
             raise HTTPException(
                 400,
@@ -483,6 +502,7 @@ def create_galerias_router(usuario_autenticado, solo_administrador):
         request: Request,
         usuario=Depends(solo_administrador),
     ):
+        verificar_recurso_e2e(request, "galeria", id_galeria)
         repo = obtener_repo(request)
 
         if not repo.obtener_galeria(id_galeria, usuario):
@@ -504,7 +524,7 @@ def create_galerias_router(usuario_autenticado, solo_administrador):
     @router.get(
         "/{id_galeria}/videos/{id_video}/descarga"
     )
-            
+
     def descargar_video(
         id_galeria: int,
         id_video: int,
@@ -543,7 +563,7 @@ def create_galerias_router(usuario_autenticado, solo_administrador):
             "nombre_archivo": video["titulo"],
             "expira_en_segundos": 3600,
         }
-    
+
     @router.delete("/{id_galeria}/videos/{id_video}")
     def eliminar_video(
         id_galeria: int,
@@ -617,6 +637,7 @@ def create_galerias_router(usuario_autenticado, solo_administrador):
         request: Request,
         usuario=Depends(solo_administrador),
     ):
+        verificar_recurso_e2e(request, "reservacion", datos.id_reservacion)
         contenido = datos.model_dump()
         contenido["estado"] = "Pendiente"
 
@@ -632,6 +653,7 @@ def create_galerias_router(usuario_autenticado, solo_administrador):
         request: Request,
         usuario=Depends(solo_administrador),
     ):
+        verificar_recurso_e2e(request, "entrega", id_entrega)
         repo = obtener_repo(request)
 
         resultado = repo.actualizar_entrega(

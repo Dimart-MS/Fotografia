@@ -44,7 +44,15 @@ export async function fetchReservas(accessKey) {
  * @param {string} accessKey - Clave Bearer del estudio
  */
 export async function fetchPaquetes(accessKey) {
-  return studioRequest('/api/paquetes', { method: 'GET' }, accessKey);
+  const endpoint = accessKey
+    ? '/api/paquetes/catalogo'
+    : '/api/paquetes';
+
+  return studioRequest(
+    endpoint,
+    { method: 'GET' },
+    accessKey
+  );
 }
 
 /**

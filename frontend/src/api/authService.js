@@ -46,3 +46,14 @@ export async function changePassword(
         token
     );
 }
+
+// Cerrar sesión y notificar al backend.
+export async function logoutUser(token) {
+    return studioRequest(
+        '/api/auth/logout',
+        {
+            method: 'POST'
+        },
+        token
+    );
+}

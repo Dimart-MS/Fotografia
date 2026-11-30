@@ -33,15 +33,37 @@ class PaqueteCrear(BaseModel):
 
 class PaqueteActualizar(BaseModel):
     model_config = ConfigDict(extra="forbid")
-
-    nombre: str | None = Field(default=None, min_length=3, max_length=120)
-    descripcion: str | None = Field(default=None, max_length=500)
-    precio_centavos: int | None = Field(default=None, gt=0)
-
-    @field_validator("nombre", "descripcion", mode="before")
+    nombre: str | None = Field(
+        default=None,
+        min_length=3,
+        max_length=120,
+    )
+    descripcion: str | None = Field(
+        default=None,
+        max_length=500,
+    )
+    precio_centavos: int | None = Field(
+        default=None,
+        gt=0,
+    )
+    @field_validator(
+        "nombre",
+        "descripcion",
+        mode="before",
+    )
     @classmethod
     def limpiar_texto(cls, valor):
         if isinstance(valor, str):
             valor = valor.strip()
             return valor or None
+
+        return valor
+
+    @field_validator("nombre", "precio_centavos")
+    @classmethod
+    def validar_campos_obligatorios(cls, valor):
+        if valor is None:
+            raise ValueError(
+                "El campo no puede ser nulo"
+            )
         return valor

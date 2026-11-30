@@ -5,7 +5,7 @@ Utiliza las tablas existentes de Supabase PostgreSQL.
 """
 
 from sqlalchemy import select, insert, update, and_
-
+from app.core.config import settings
 
 class SupabaseGaleriasRepository:
 
@@ -99,6 +99,11 @@ class SupabaseGaleriasRepository:
     
     def eliminar_archivo(self, ruta: str) -> bool:
         """Elimina un archivo del bucket privado de Supabase."""
+        if settings.E2E_TRANSACTION_ENABLED:
+            raise SupabaseStorageError(
+                "Eliminacion de archivos bloqueada "
+                "durante las pruebas E2E."
+            )
 
         ruta_segura = quote(ruta, safe="/")
         url = (

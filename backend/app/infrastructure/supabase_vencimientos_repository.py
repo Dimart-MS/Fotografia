@@ -22,7 +22,7 @@ class SupabaseVencimientosRepository:
         self.comprobantes_pago = comprobantes_pago
 
 
-    def cancelar_vencidas(self):
+    def cancelar_vencidas(self, *, id_reservacion=None, ahora=None):
         """
         Detecta reservaciones cuyo plazo de anticipo venció.
 
@@ -32,6 +32,12 @@ class SupabaseVencimientosRepository:
 
         Conserva las ventas y todos los registros.
         """
+        from app.core.config import settings
+        if settings.E2E_TRANSACTION_ENABLED:
+            if id_reservacion is None or ahora is None:
+                raise RuntimeError("Vencimiento E2E requiere reserva y reloj aislados")
+        elif id_reservacion is not None or ahora is not None:
+            raise RuntimeError("Reloj simulado no permitido en modo normal")
         pendientes_decision = []
 
         with self.engine.begin() as conexion:
@@ -41,10 +47,13 @@ class SupabaseVencimientosRepository:
                     self.reservaciones.c.estado == "Pendiente de anticipo",
                     self.reservaciones.c.decision_anticipo_pendiente.is_(False),
                     self.reservaciones.c.fecha_limite_anticipo.is_not(None),
-                    self.reservaciones.c.fecha_limite_anticipo < func.now(),
+                    self.reservaciones.c.fecha_limite_anticipo < (ahora if ahora is not None else func.now()),
                 )
                 .with_for_update(skip_locked=True)
             )
+
+            if id_reservacion is not None:
+                consulta = consulta.where(self.reservaciones.c.id_reservacion == id_reservacion)
 
             reservas = conexion.execute(
                 consulta

@@ -6,7 +6,8 @@ from fastapi import HTTPException
 from sqlalchemy import select, insert, update, func
 from sqlalchemy.exc import IntegrityError
 
-from app.core.config import today
+from app.core.config import today, settings
+import os
 from app.infrastructure.supabase_ventas_repository import crear_venta_automatica
 
 
@@ -201,7 +202,90 @@ class SupabaseReservasRepository:
             for fila in filas
         ]
 
+
+    @staticmethod
+    def validar_aislamiento_e2e(datos):
+
+        if settings.E2E_TRANSACTION_ENABLED:
+            from app.core.e2e_guard import (
+                verificar_cliente_e2e,
+                verificar_paquete_e2e,
+            )
+
+            verificar_cliente_e2e(datos.client_id)
+            verificar_paquete_e2e(str(datos.package))
+
+        cliente_e2e = settings.E2E_ISOLATION_CLIENT_ID
+        paquete_e2e = settings.E2E_ISOLATION_PACKAGE_KEY
+
+        es_cliente_e2e = (
+            cliente_e2e > 0
+            and datos.client_id == cliente_e2e
+        )
+
+        clave = str(datos.package)
+
+        es_paquete_e2e = (
+            clave.startswith("e2e-")
+            or (
+                bool(paquete_e2e)
+                and clave == paquete_e2e
+            )
+        )
+
+        # Permitir reservaciones comerciales en modo normal.
+        if not es_cliente_e2e and not es_paquete_e2e:
+            return
+
+        if not settings.E2E_ISOLATION_ENABLED:
+            raise HTTPException(
+                status_code=403,
+                detail="Las reservaciones de prueba están deshabilitadas.",
+            )
+
+        # Impedir la combinación de recursos reales y de prueba.
+        if not (
+            es_cliente_e2e
+            and es_paquete_e2e
+            and bool(paquete_e2e)
+            and clave == paquete_e2e
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    "Los clientes y paquetes de prueba "
+                    "no pueden combinarse con recursos reales."
+                ),
+            )
+
+        # Permitir reservaciones E2E exclusivamente
+        # dentro del contexto transaccional autorizado.
+        if settings.E2E_TRANSACTION_ENABLED:
+            from app.infrastructure.e2e_engine import (
+                obtener_ejecucion_e2e,
+            )
+
+            execution_id = (
+                settings.E2E_TRANSACTION_EXECUTION_ID
+            )
+
+            if (
+                execution_id
+                and obtener_ejecucion_e2e() == execution_id
+            ):
+                return
+
+        # Bloquear reservaciones E2E fuera de la transacción.
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "La creación de reservaciones E2E está bloqueada "
+                "hasta completar el aislamiento comercial."
+            ),
+        )
+
     def crear_reservacion(self, datos):
+        self.validar_aislamiento_e2e(datos)
         if datos.event_date < today():
             raise HTTPException(
                 status_code=400,

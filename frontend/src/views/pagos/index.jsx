@@ -614,7 +614,7 @@ export default function PagosView() {
                             <TableBody>
                                 {pendingProofs.map((proof) => (
                                     <TableRow
-                                        key={proof.id_comprobante}
+                                        key={proof.id_comprobante} data-testid={`comprobante-${proof.id_comprobante}`}
                                         hover
                                     >
                                         <TableCell>

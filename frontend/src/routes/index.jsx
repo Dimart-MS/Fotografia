@@ -23,7 +23,7 @@ import PagosView from '../views/pagos';
 
 import StudioDialogManager from '../views/modals/StudioDialogManager';
 import useStudio from '../hooks/useStudio';
-import { getCurrentUser } from '../api/authService';
+import { getCurrentUser, logoutUser } from '../api/authService';
 
 export default function AppRoutes() {
     const {
@@ -120,14 +120,26 @@ export default function AppRoutes() {
         }
     }, [customerSession, publicView]);
 
-    const clearCustomerSession = () => {
-    sessionStorage.removeItem('customer_access_token');
-    sessionStorage.removeItem('customer_current_view');
-    sessionStorage.removeItem('customer_active_section');
-
-    setCustomerSession(null);
-    setPublicView('home');
-};
+    const clearCustomerSession = async () => {
+        const token =
+            customerSession?.token ||
+            sessionStorage.getItem('customer_access_token');
+        try {
+            if (token) {
+                await logoutUser(token);
+            }
+        } catch (error) {
+            window.alert(
+                'No se pudo confirmar el cierre de sesión en el servidor.'
+            );
+            return;
+        }
+        sessionStorage.removeItem('customer_access_token');
+        sessionStorage.removeItem('customer_current_view');
+        sessionStorage.removeItem('customer_active_section');
+        setCustomerSession(null);
+        setPublicView('home');
+    };
 
     // Esperar a que se compruebe la sesión administrativa.
     if (!authReady || !customerAuthReady) {
@@ -208,11 +220,15 @@ export default function AppRoutes() {
         return (
             <CustomerChangePasswordView
                 token={customerSession.token}
-                onPasswordChanged={(updatedUser) => {
-                    setCustomerSession((previous) => ({
-                        ...previous,
-                        user: updatedUser
-                    }));
+
+                onPasswordChanged={(updatedSession) => {
+
+                    sessionStorage.setItem(
+                        'customer_access_token',
+                        updatedSession.token
+                    );
+
+                    setCustomerSession(updatedSession);
 
                     if (loginReturnView === 'booking-request') {
                         setPublicView('booking-request');
@@ -220,6 +236,7 @@ export default function AppRoutes() {
                         setPublicView('customer-portal');
                     }
                 }}
+
                 onLogout={clearCustomerSession}
             />
         );

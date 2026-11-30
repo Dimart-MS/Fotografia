@@ -38,8 +38,8 @@ class SupabaseStorage:
         ruta: str,
         content_type: str,
     ) -> dict:
-        """Genera una URL temporal para subir un archivo."""
-
+        """Genera una URL temporal para descargar un archivo."""
+        self.verificar_operacion_storage()
         ruta_segura = quote(ruta, safe="/")
         url = (
             f"{self.base_url}/storage/v1/object/upload/sign/"
@@ -88,13 +88,23 @@ class SupabaseStorage:
                 f"No fue posible conectar con Supabase: {exc}"
             ) from exc
 
+    @staticmethod
+    def verificar_operacion_storage():
+
+        if settings.E2E_TRANSACTION_ENABLED:
+
+            raise SupabaseStorageError(
+                "Operacion de Storage bloqueada "
+                "durante la ejecucion transaccional E2E."
+            )
+
     def crear_url_descarga(
         self,
         ruta: str,
         segundos: int = 3600,
     ) -> str:
-        """Genera una URL temporal para descargar un archivo."""
-
+        """Genera una URL temporal para subir un archivo."""
+        self.verificar_operacion_storage()
         ruta_segura = quote(ruta, safe="/")
         url = (
             f"{self.base_url}/storage/v1/object/sign/"
@@ -140,6 +150,7 @@ class SupabaseStorage:
             ) from exc
 
     def eliminar_archivo(self, ruta: str):
+        self.verificar_operacion_storage()
         try:
             url = (
                 f"{self.base_url}/storage/v1/object/"

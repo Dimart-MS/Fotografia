@@ -17,16 +17,23 @@ class SupabaseClientesRepository:
         self.usuarios = usuarios_table
         self.auditoria = auditoria_table
 
-    def listar_clientes(self):
-        consulta = (
-            select(self.clientes)
-            .where(self.clientes.c.activo.is_(True))
-            .order_by(self.clientes.c.id_cliente)
+    def listar_clientes(self, estado: str = "activos"):
+        consulta = select(self.clientes)
+        if estado == "activos":
+            consulta = consulta.where(
+                self.clientes.c.activo.is_(True)
+            )
+        elif estado == "inactivos":
+            consulta = consulta.where(
+                self.clientes.c.activo.is_(False)
+            )
+        elif estado != "todos":
+            raise ValueError("Estado de clientes no valido")
+        consulta = consulta.order_by(
+            self.clientes.c.id_cliente
         )
-
         with self.engine.connect() as conexion:
             resultado = conexion.execute(consulta)
-
             return [
                 dict(fila._mapping)
                 for fila in resultado
@@ -48,6 +55,32 @@ class SupabaseClientesRepository:
                 return None
 
             return dict(fila._mapping)
+
+
+    def obtener_cliente_por_correo(self, correo: str):
+        """
+        Consulta un cliente por correo electronico,
+        independientemente de su estado activo o inactivo.
+        """
+
+        correo = correo.strip().lower()
+
+        consulta = (
+            select(self.clientes)
+            .where(
+                func.lower(self.clientes.c.correo) == correo
+            )
+        )
+
+        with self.engine.connect() as conexion:
+            fila = conexion.execute(
+                consulta
+            ).mappings().one_or_none()
+
+            if fila is None:
+                return None
+
+            return dict(fila)
 
 
     def crear_cliente(self, datos: dict, id_administrador: int):
@@ -287,3 +320,199 @@ class SupabaseClientesRepository:
             )
 
             return True
+
+
+    def habilitar_acceso_cliente(
+        self,
+        id_cliente: int,
+        id_administrador: int,
+    ):
+        """Habilita expresamente el acceso de un cliente activo."""
+
+        with self.engine.begin() as conexion:
+
+            cliente = conexion.execute(
+                select(self.clientes)
+                .where(
+                    self.clientes.c.id_cliente == id_cliente,
+                    self.clientes.c.activo.is_(True),
+                )
+                .with_for_update()
+            ).mappings().one_or_none()
+
+            if cliente is None:
+                raise ValueError(
+                    "El cliente no existe o esta inactivo"
+                )
+
+            usuario = conexion.execute(
+                select(self.usuarios)
+                .where(
+                    self.usuarios.c.id_cliente == id_cliente,
+                    self.usuarios.c.rol == "Cliente",
+                )
+                .with_for_update()
+            ).mappings().one_or_none()
+
+            if usuario is None:
+                raise ValueError(
+                    "El cliente no tiene una cuenta de acceso"
+                )
+
+            if usuario["registro_pendiente"]:
+                raise ValueError(
+                    "La cuenta tiene un registro pendiente"
+                )
+
+            if not usuario["contrasena_hash"]:
+                raise ValueError(
+                    "La cuenta no tiene una contrasena configurada"
+                )
+
+            if (
+                usuario["correo"].strip().lower()
+                != cliente["correo"].strip().lower()
+            ):
+                raise ValueError(
+                    "El correo del usuario no coincide con el cliente"
+                )
+
+            if usuario["activo"]:
+                return {
+                    "id_cliente": id_cliente,
+                    "id_usuario": usuario["id_usuario"],
+                    "active": True,
+                    "changed": False,
+                    "must_change_password": usuario[
+                        "debe_cambiar_contrasena"
+                    ],
+                }
+
+            conexion.execute(
+                update(self.usuarios)
+                .where(
+                    self.usuarios.c.id_usuario
+                    == usuario["id_usuario"],
+                    self.usuarios.c.rol == "Cliente",
+                )
+                .values(activo=True)
+            )
+
+            conexion.execute(
+                self.auditoria.insert().values(
+                    id_usuario=id_administrador,
+                    accion="REACTIVAR",
+                    entidad="usuarios",
+                    id_registro=usuario["id_usuario"],
+                    detalles={
+                        "id_cliente": id_cliente,
+                        "estado_anterior": "Inactivo",
+                        "estado_nuevo": "Activo",
+                        "origen": "administracion_clientes",
+                    },
+                )
+            )
+
+            return {
+                "id_cliente": id_cliente,
+                "id_usuario": usuario["id_usuario"],
+                "active": True,
+                "changed": True,
+                "must_change_password": usuario[
+                    "debe_cambiar_contrasena"
+                ],
+            }
+
+    def restablecer_contrasena_cliente(
+        self,
+        id_cliente: int,
+        id_administrador: int,
+    ):
+        """
+        Restablece la contraseña de un cliente activo.
+
+        Conserva el cliente, usuario, relaciones e historial.
+        No modifica la estructura de la base de datos.
+        """
+
+        contrasena_temporal = secrets.token_urlsafe(18)
+
+        with self.engine.begin() as conexion:
+
+            cliente = conexion.execute(
+                select(self.clientes)
+                .where(
+                    self.clientes.c.id_cliente == id_cliente,
+                    self.clientes.c.activo.is_(True),
+                )
+                .with_for_update()
+            ).mappings().one_or_none()
+
+            if cliente is None:
+                raise ValueError(
+                    "El cliente no existe o está inactivo"
+                )
+
+            usuario = conexion.execute(
+                select(self.usuarios)
+                .where(
+                    self.usuarios.c.id_cliente == id_cliente,
+                    self.usuarios.c.rol == "Cliente",
+                )
+                .with_for_update()
+            ).mappings().one_or_none()
+
+            if usuario is None:
+                raise ValueError(
+                    "El cliente no tiene una cuenta de acceso"
+                )
+
+            if usuario["registro_pendiente"]:
+                raise ValueError(
+                    "La cuenta tiene un registro pendiente"
+                )
+
+            if (
+                usuario["correo"].strip().lower()
+                != cliente["correo"].strip().lower()
+            ):
+                raise ValueError(
+                    "El correo del usuario no coincide con el cliente"
+                )
+
+            conexion.execute(
+                update(self.usuarios)
+                .where(
+                    self.usuarios.c.id_usuario
+                    == usuario["id_usuario"],
+                    self.usuarios.c.rol == "Cliente",
+                )
+                .values(
+                    contrasena_hash=hash_password(
+                        contrasena_temporal
+                    ),
+                    debe_cambiar_contrasena=True,
+                )
+            )
+
+            conexion.execute(
+                self.auditoria.insert().values(
+                    id_usuario=id_administrador,
+                    accion="RESTABLECER_CONTRASENA",
+                    entidad="usuarios",
+                    id_registro=usuario["id_usuario"],
+                    detalles={
+                        "id_cliente": id_cliente,
+                        "origen": "administracion_clientes",
+                        "cambio_obligatorio": True,
+                    },
+                )
+            )
+
+            return {
+                "id_cliente": id_cliente,
+                "id_usuario": usuario["id_usuario"],
+                "temporary_password": contrasena_temporal,
+                "active": usuario["activo"],
+                "must_change_password": True,
+            }

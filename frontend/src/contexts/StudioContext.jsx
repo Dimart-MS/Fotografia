@@ -5,7 +5,11 @@ import { dispatch, useSelector } from '../store';
 import {
   addClient,
   clearClientsState,
-  getClients
+  getClients,
+  getDirectoryClients,
+  editClient,
+  deactivateClient,
+  activateClient
 } from '../store/slices/client';
 import {
   addBooking,
@@ -16,7 +20,7 @@ import {
   setSelectedBooking
 } from '../store/slices/booking';
 import { closeSnackbar, openSnackbar } from '../store/slices/snackbar';
-import { loginUser, getCurrentUser } from '../api/authService';
+import { loginUser, getCurrentUser, logoutUser } from '../api/authService';
 import { concederProrrogaReserva } from '../api/reservasService';
 
 // ==============================|| CONTEXTO DEL ESTUDIO CONECTADO A REDUX ||============================== //
@@ -25,7 +29,13 @@ export const StudioContext = createContext(null);
 
 export function StudioProvider({ children }) {
   const [accessKey, setAccessKey] = useState('');
-  const { clients, loading: clientsLoading } = useSelector((state) => state.client);
+  const {
+    clients,
+    directoryClients,
+    directoryLoading,
+    directoryError,
+    loading: clientsLoading
+  } = useSelector((state) => state.client);
   const {
     bookings,
     packages,
@@ -62,76 +72,76 @@ export function StudioProvider({ children }) {
   const loading = authLoading || clientsLoading || bookingsLoading;
 
   // Recuperar y validar la sesión administrativa al cargar la aplicación.
-useEffect(() => {
-  let cancelled = false;
+  useEffect(() => {
+    let cancelled = false;
 
-  const restoreSession = async () => {
-    const savedToken = sessionStorage.getItem('studio_access_token');
+    const restoreSession = async () => {
+      const savedToken = sessionStorage.getItem('studio_access_token');
 
-    if (!savedToken) {
-      setAuthReady(true);
-      return;
-    }
-
-    try {
-      // Comprobar que el token todavía sea válido.
-      const user = await getCurrentUser(savedToken);
-
-      if (user.role !== 'Administrador') {
-        throw new Error('La cuenta no tiene permisos administrativos.');
-      }
-
-      // Recuperar los datos del estudio.
-      const success = await refreshStudioData(savedToken);
-
-      if (!success) {
-        throw new Error('No se pudieron recuperar los datos del estudio.');
-      }
-
-      if (cancelled) return;
-
-      // Recuperar el último módulo visitado.
-      const savedPage = sessionStorage.getItem('studio_current_page');
-
-      const allowedPages = [
-        'inicio',
-        'clientes',
-        'reservas',
-        'paquetes',
-        'galerias',
-        'entregas',
-        'ventas',
-        'pagos'
-      ];
-
-      setPage(
-        allowedPages.includes(savedPage) ? savedPage : 'inicio'
-      );
-
-      setAccessKey(savedToken);
-    } catch (err) {
-      sessionStorage.removeItem('studio_access_token');
-      sessionStorage.removeItem('studio_current_page');
-
-      dispatch(clearClientsState());
-      dispatch(clearBookingsState());
-
-      if (!cancelled) {
-        setAccessKey('');
-      }
-    } finally {
-      if (!cancelled) {
+      if (!savedToken) {
         setAuthReady(true);
+        return;
       }
-    }
-  };
 
-  restoreSession();
+      try {
+        // Comprobar que el token todavía sea válido.
+        const user = await getCurrentUser(savedToken);
 
-  return () => {
-    cancelled = true;
-  };
-}, []);
+        if (user.role !== 'Administrador') {
+          throw new Error('La cuenta no tiene permisos administrativos.');
+        }
+
+        // Recuperar los datos del estudio.
+        const success = await refreshStudioData(savedToken);
+
+        if (!success) {
+          throw new Error('No se pudieron recuperar los datos del estudio.');
+        }
+
+        if (cancelled) return;
+
+        // Recuperar el último módulo visitado.
+        const savedPage = sessionStorage.getItem('studio_current_page');
+
+        const allowedPages = [
+          'inicio',
+          'clientes',
+          'reservas',
+          'paquetes',
+          'galerias',
+          'entregas',
+          'ventas',
+          'pagos'
+        ];
+
+        setPage(
+          allowedPages.includes(savedPage) ? savedPage : 'inicio'
+        );
+
+        setAccessKey(savedToken);
+      } catch (err) {
+        sessionStorage.removeItem('studio_access_token');
+        sessionStorage.removeItem('studio_current_page');
+
+        dispatch(clearClientsState());
+        dispatch(clearBookingsState());
+
+        if (!cancelled) {
+          setAccessKey('');
+        }
+      } finally {
+        if (!cancelled) {
+          setAuthReady(true);
+        }
+      }
+    };
+
+    restoreSession();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const setToast = useCallback((msg) => {
     if (msg) {
@@ -146,6 +156,7 @@ useEffect(() => {
       try {
         await Promise.all([
           dispatch(getClients(customKey)),
+          dispatch(getDirectoryClients(customKey)),
           dispatch(getBookingsAndPackages(customKey))
         ]);
         return true;
@@ -184,11 +195,11 @@ useEffect(() => {
       }
 
       sessionStorage.setItem('studio_access_token', token);
-sessionStorage.setItem('studio_current_page', 'inicio');
+      sessionStorage.setItem('studio_current_page', 'inicio');
 
-setAccessKey(token);
-setLoginPassword('');
-setPage('inicio');
+      setAccessKey(token);
+      setLoginPassword('');
+      setPage('inicio');
     } catch (err) {
       setError(err.message || 'No se pudo iniciar sesión.');
     } finally {
@@ -198,63 +209,133 @@ setPage('inicio');
 
   // Activar una sesión administrativa ya autenticada
   const activateAdminSession = async (token) => {
-  setError('');
-  setAuthLoading(true);
+    setError('');
+    setAuthLoading(true);
 
-  try {
-    const user = await getCurrentUser(token);
+    try {
+      const user = await getCurrentUser(token);
 
-    if (user.role !== 'Administrador') {
-      throw new Error('Esta cuenta no tiene permisos de administrador.');
+      if (user.role !== 'Administrador') {
+        throw new Error('Esta cuenta no tiene permisos de administrador.');
+      }
+
+      const success = await refreshStudioData(token);
+
+      if (!success) {
+        throw new Error('No se pudieron cargar los datos administrativos.');
+      }
+
+      sessionStorage.setItem('studio_access_token', token);
+      sessionStorage.setItem('studio_current_page', 'inicio');
+
+      setAccessKey(token);
+      setPage('inicio');
+    } catch (err) {
+      sessionStorage.removeItem('studio_access_token');
+      sessionStorage.removeItem('studio_current_page');
+      setAccessKey('');
+      throw err;
+    } finally {
+      setAuthLoading(false);
     }
+  };
 
-    const success = await refreshStudioData(token);
-
-    if (!success) {
-      throw new Error('No se pudieron cargar los datos administrativos.');
+  const handleLogout = async () => {
+    const token =
+      accessKey ||
+      sessionStorage.getItem('studio_access_token');
+    try {
+      if (token) {
+        await logoutUser(token);
+      }
+    } catch (err) {
+      setError(
+        err.message ||
+        'No se pudo confirmar el cierre de sesion en el servidor.'
+      );
+      return;
     }
-
-    sessionStorage.setItem('studio_access_token', token);
-    sessionStorage.setItem('studio_current_page', 'inicio');
-
-    setAccessKey(token);
-    setPage('inicio');
-  } catch (err) {
     sessionStorage.removeItem('studio_access_token');
     sessionStorage.removeItem('studio_current_page');
     setAccessKey('');
-    throw err;
-  } finally {
-    setAuthLoading(false);
-  }
-};
-
-  const handleLogout = () => {
-  sessionStorage.removeItem('studio_access_token');
-  sessionStorage.removeItem('studio_current_page');
-
-  setAccessKey('');
-  setLoginEmail('');
-  setLoginPassword('');
-
-  dispatch(clearClientsState());
-  dispatch(clearBookingsState());
-  dispatch(closeSnackbar());
-
-  setModal(null);
-  setError('');
-};
+    setLoginEmail('');
+    setLoginPassword('');
+    dispatch(clearClientsState());
+    dispatch(clearBookingsState());
+    dispatch(closeSnackbar());
+    setModal(null);
+    setError('');
+  };
 
   const navigateToPage = (targetPage) => {
-  setPage(targetPage);
+    setPage(targetPage);
 
-  if (accessKey) {
-    sessionStorage.setItem('studio_current_page', targetPage);
-  }
+    if (accessKey) {
+      sessionStorage.setItem('studio_current_page', targetPage);
+    }
 
-  setSearch('');
-  setError('');
-};
+    setSearch('');
+    setError('');
+  };
+
+  const ejecutarOperacionCliente = async (
+    operacion,
+    mensaje
+  ) => {
+    if (!accessKey) {
+      throw new Error('No existe una sesión activa.');
+    }
+
+    setSaving(true);
+    setError('');
+
+    try {
+      const resultado = await dispatch(operacion);
+
+      notifyDataChanged();
+
+      const refreshed = await refreshStudioData();
+
+      if (refreshed) {
+        setToast(mensaje);
+      } else {
+        setToast(
+          'La operación se guardó, pero debes actualizar el directorio.'
+        );
+      }
+
+      return resultado;
+    } catch (err) {
+      setError(
+        err.message || 'No se pudo completar la operación.'
+      );
+
+      throw err;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleUpdateClient = (clientId, clientData) => {
+    return ejecutarOperacionCliente(
+      editClient(clientId, clientData, accessKey),
+      'Cliente actualizado correctamente.'
+    );
+  };
+
+  const handleDeactivateClient = (clientId) => {
+    return ejecutarOperacionCliente(
+      deactivateClient(clientId, accessKey),
+      'Cliente inactivado correctamente. Se conservó su historial.'
+    );
+  };
+
+  const handleReactivateClient = (clientId) => {
+    return ejecutarOperacionCliente(
+      activateClient(clientId, accessKey),
+      'Cliente reactivado correctamente.'
+    );
+  };
 
   const openClientModal = () => {
     setTemporaryPassword('');
@@ -364,12 +445,17 @@ setPage('inicio');
   };
 
   const closeModal = () => {
-    if (!saving) {
-      if (modal === 'temporaryPassword') {
-        setTemporaryPassword('');
-      }
+    if (modal === 'temporaryPassword') {
+      setTemporaryPassword('');
       setModal(null);
+      return;
     }
+
+    if (saving) {
+      return;
+    }
+
+    setModal(null);
   };
 
   const handleSaveModal = async (event) => {
@@ -513,6 +599,12 @@ setPage('inicio');
     page,
     navigateToPage,
     clients,
+    directoryClients,
+    directoryLoading,
+    directoryError,
+    handleUpdateClient,
+    handleDeactivateClient,
+    handleReactivateClient,
     bookings,
     packages,
     loading,

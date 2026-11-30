@@ -155,7 +155,7 @@ export default function BookingsTable({
               );
 
               return (
-                <tr key={booking.id}>
+                <tr key={booking.id} data-testid={`reserva-${booking.id}`}>
                   {/* CLIENTE Y EVENTO */}
                   <td>
                     <small

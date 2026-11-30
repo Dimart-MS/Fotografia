@@ -39,6 +39,41 @@ class Settings:
     # Autenticacion
     JWT_SECRET_KEY: str = os.environ.get("JWT_SECRET_KEY", "")
 
+    # Aislamiento de recursos permanentes para pruebas E2E.
+    E2E_ISOLATION_ENABLED: bool = (
+        os.environ.get(
+            "E2E_ISOLATION_ENABLED", "false"
+        ).strip().lower() == "true"
+    )
+
+    E2E_ISOLATION_CLIENT_ID: int = int(
+        os.environ.get("E2E_ISOLATION_CLIENT_ID", "0")
+    )
+
+    E2E_ISOLATION_PACKAGE_KEY: str = os.environ.get(
+        "E2E_ISOLATION_PACKAGE_KEY", ""
+    ).strip()
+
+    # Modo transaccional exclusivo para pruebas locales.
+    E2E_TRANSACTION_ENABLED: bool = (
+        os.environ.get(
+            "E2E_TRANSACTION_ENABLED", "false"
+        ).strip().lower() == "true"
+    )
+
+    E2E_TRANSACTION_EXECUTION_ID: str = os.environ.get(
+        "E2E_TRANSACTION_EXECUTION_ID", ""
+    ).strip()
+
+    E2E_TRANSACTION_SECRET: str = os.environ.get(
+        "E2E_TRANSACTION_SECRET", ""
+    ).strip()
+
+    E2E_TRANSACTION_ADMIN_EMAIL = os.getenv(
+        "E2E_ADMIN_EMAIL",
+        "",
+    ).strip().lower()
+
     CLIENTS_DATABASE_URL: str = os.environ.get(
         "CLIENTS_DATABASE_URL",
         "mysql+pymysql://root@127.0.0.1:3306/fotografia_clientes",
