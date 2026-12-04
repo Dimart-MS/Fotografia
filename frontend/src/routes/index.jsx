@@ -1,5 +1,5 @@
-
-import { useState } from 'react';
+﻿
+import { useState, useEffect } from 'react';
 
 import MainLayout from '../layout/MainLayout';
 import LoginView from '../views/auth/LoginView';
@@ -15,17 +15,21 @@ import BookingRequestView from '../views/portal/BookingRequestView';
 import DashboardView from '../views/dashboard';
 import ClientesView from '../views/clientes';
 import ReservasView from '../views/reservas';
+import PaquetesView from '../views/paquetes';
+import GaleriasView from '../views/galerias';
+import EntregasView from '../views/entregas';
+import VentasView from '../views/ventas';
+import PagosView from '../views/pagos';
 
 import StudioDialogManager from '../views/modals/StudioDialogManager';
 import useStudio from '../hooks/useStudio';
-import PaquetesView from '../views/paquetes';
-import VentasView from '../views/ventas';
-import PagosView from '../views/pagos';
+import { getCurrentUser } from '../api/authService';
 
 export default function AppRoutes() {
     const {
         accessKey,
         page,
+        authReady,
         activateAdminSession
     } = useStudio();
 
@@ -34,32 +38,131 @@ export default function AppRoutes() {
     const [bookingDate, setBookingDate] = useState('');
     const [loginReturnView, setLoginReturnView] = useState('home');
     const [registerReturnView, setRegisterReturnView] = useState('home');
+    const [customerAuthReady, setCustomerAuthReady] = useState(false);
+
+    // Recuperar y validar la sesión del cliente al actualizar la página.
+
+    useEffect(() => {
+        if (!authReady) return;
+
+        // Si ya existe una sesión administrativa, no buscar sesión de cliente.
+        if (accessKey) {
+            setCustomerAuthReady(true);
+            return;
+        }
+
+        let cancelled = false;
+
+        const restoreCustomerSession = async () => {
+            const savedToken = sessionStorage.getItem('customer_access_token');
+
+            if (!savedToken) {
+                setCustomerAuthReady(true);
+                return;
+            }
+
+            try {
+                const user = await getCurrentUser(savedToken);
+
+                if (user.role !== 'Cliente') {
+                    throw new Error('La cuenta no corresponde a un cliente.');
+                }
+
+                if (cancelled) return;
+
+                setCustomerSession({
+                    token: savedToken,
+                    user
+                });
+
+                const savedView = sessionStorage.getItem('customer_current_view');
+
+                if (user.must_change_password) {
+                    setPublicView('change-password');
+                } else if (
+                    ['customer-portal', 'booking-request'].includes(savedView)
+                ) {
+                    setPublicView(savedView);
+                } else {
+                    setPublicView('customer-portal');
+                }
+            } catch (error) {
+                if (!cancelled) {
+                    sessionStorage.removeItem('customer_access_token');
+                    sessionStorage.removeItem('customer_current_view');
+                    sessionStorage.removeItem('customer_active_section');
+
+                    setCustomerSession(null);
+                    setPublicView('home');
+                }
+            } finally {
+                if (!cancelled) {
+                    setCustomerAuthReady(true);
+                }
+            }
+        };
+
+        restoreCustomerSession();
+
+        return () => {
+            cancelled = true;
+        };
+    }, [authReady, accessKey]);
+
+
+    // Guardar la pantalla actual mientras exista una sesión de cliente.
+    useEffect(() => {
+        if (
+            customerSession &&
+            ['customer-portal', 'booking-request', 'change-password'].includes(publicView)
+        ) {
+            sessionStorage.setItem('customer_current_view', publicView);
+        }
+    }, [customerSession, publicView]);
+
+    const clearCustomerSession = () => {
+    sessionStorage.removeItem('customer_access_token');
+    sessionStorage.removeItem('customer_current_view');
+    sessionStorage.removeItem('customer_active_section');
+
+    setCustomerSession(null);
+    setPublicView('home');
+};
+
+    // Esperar a que se compruebe la sesión administrativa.
+    if (!authReady || !customerAuthReady) {
+        return <div>Verificando sesión...</div>;
+    }
+
     const abrirNuevaReservacion = () => {
         setBookingDate('');
         setPublicView('availability');
     };
 
-    // Abrir un único login
     const openLogin = (returnView = 'home') => {
         setLoginReturnView(returnView);
         setPublicView('login');
     };
 
-    // Redirección automática según el rol
-    // Redirección automática según el rol
     const handleLoginSuccess = async (session) => {
         const role = session.user.role;
 
         if (role === 'Administrador') {
-            await activateAdminSession(session.token);
+            sessionStorage.removeItem('customer_access_token');
+            sessionStorage.removeItem('customer_current_view');
+            sessionStorage.removeItem('customer_active_section');
+
             setCustomerSession(null);
+
+            await activateAdminSession(session.token);
             return;
         }
 
         if (role === 'Cliente') {
+            sessionStorage.setItem('customer_access_token', session.token);
+
             setCustomerSession(session);
 
-            // Primer inicio de sesión con contraseña temporal.
             if (session.user.must_change_password) {
                 setPublicView('change-password');
                 return;
@@ -77,7 +180,7 @@ export default function AppRoutes() {
         throw new Error('El rol no tiene un panel disponible.');
     };
 
-    // Panel administrativo
+    // Panel administrativo.
     if (accessKey) {
         return (
             <>
@@ -86,6 +189,8 @@ export default function AppRoutes() {
                     {page === 'clientes' && <ClientesView />}
                     {page === 'reservas' && <ReservasView />}
                     {page === 'paquetes' && <PaquetesView />}
+                    {page === 'galerias' && <GaleriasView />}
+                    {page === 'entregas' && <EntregasView />}
                     {page === 'ventas' && <VentasView />}
                     {page === 'pagos' && <PagosView />}
                 </MainLayout>
@@ -95,7 +200,7 @@ export default function AppRoutes() {
         );
     }
 
-    // Cambio obligatorio de contraseña temporal
+    // Cambio obligatorio de contraseña del cliente.
     if (
         customerSession?.user?.role === 'Cliente' &&
         customerSession.user.must_change_password
@@ -115,15 +220,12 @@ export default function AppRoutes() {
                         setPublicView('customer-portal');
                     }
                 }}
-                onLogout={() => {
-                    setCustomerSession(null);
-                    setPublicView('home');
-                }}
+                onLogout={clearCustomerSession}
             />
         );
     }
 
-    // Portal de cliente
+    // Portal del cliente.
     if (
         publicView === 'customer-portal' &&
         customerSession?.user?.role === 'Cliente'
@@ -132,15 +234,12 @@ export default function AppRoutes() {
             <CustomerPortalView
                 session={customerSession}
                 onNewReservation={abrirNuevaReservacion}
-                onLogout={() => {
-                    setCustomerSession(null);
-                    setPublicView('home');
-                }}
+                onLogout={clearCustomerSession}
             />
         );
     }
 
-    // Login unificado
+    // Inicio de sesión.
     if (publicView === 'login') {
         return (
             <LoginView
@@ -154,7 +253,7 @@ export default function AppRoutes() {
         );
     }
 
-    // Registro de clientes
+    // Registro de clientes.
     if (publicView === 'register') {
         return (
             <RegisterView
@@ -164,7 +263,7 @@ export default function AppRoutes() {
         );
     }
 
-    // Solicitud de reservación
+    // Solicitud de reservación.
     if (publicView === 'booking-request') {
         return (
             <BookingRequestView
@@ -179,7 +278,7 @@ export default function AppRoutes() {
         );
     }
 
-    // Calendario público
+    // Calendario público.
     if (publicView === 'availability') {
         return (
             <AvailabilityView
@@ -198,7 +297,7 @@ export default function AppRoutes() {
         );
     }
 
-    // Página principal pública
+    // Página principal pública.
     return (
         <HomeView
             onLogin={() => openLogin('home')}
